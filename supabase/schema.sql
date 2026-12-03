@@ -37,7 +37,33 @@ create index if not exists certificate_claims_claimed_at_idx
 create index if not exists certificate_claims_participant_id_idx
   on public.certificate_claims (participant_id);
 
--- 3. Certificate template, text settings & Directorate of Sports contacts (singleton id = 1)
+-- 3. Dedicated Directorate of Sports Contacts table
+create table if not exists public.sports_directors (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  role text not null default 'Director of Sports',
+  campus text not null default '',
+  phone text not null default '',
+  email text not null default '',
+  display_order integer not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists sports_directors_display_order_idx
+  on public.sports_directors (display_order asc, created_at asc);
+
+-- Seed initial directors if table is empty
+insert into public.sports_directors (name, role, campus, phone, email, display_order)
+select v.name, v.role, v.campus, v.phone, v.email, v.display_order
+from (
+  values
+    ('Ojonta Uzuoma', 'Director of Sports', 'Main Campus (Ilishan-Remo)', '', '', 0),
+    ('Oba Adedeji', 'Director of Sports', 'Iperu Campus', '', '', 1)
+) as v(name, role, campus, phone, email, display_order)
+where not exists (select 1 from public.sports_directors);
+
+-- 4. Certificate template & text overlay settings (singleton row id = 1)
 create table if not exists public.certificate_settings (
   id integer primary key default 1 check (id = 1),
   template_url text not null default '/default-certificate.png',
@@ -54,24 +80,6 @@ create table if not exists public.certificate_settings (
   text_color text not null default '#FFFFFF',
   text_transform text not null default 'none',
   text_shadow boolean not null default true,
-  sports_contacts jsonb not null default '[
-    {
-      "id": "main-campus-director",
-      "name": "Ojonta Uzuoma",
-      "role": "Director of Sports",
-      "campus": "Main Campus (Ilishan-Remo)",
-      "phone": "",
-      "email": ""
-    },
-    {
-      "id": "iperu-campus-director",
-      "name": "Oba Adedeji",
-      "role": "Director of Sports",
-      "campus": "Iperu Campus",
-      "phone": "",
-      "email": ""
-    }
-  ]'::jsonb,
   updated_at timestamptz not null default now()
 );
 
@@ -79,7 +87,7 @@ insert into public.certificate_settings (id)
 values (1)
 on conflict (id) do nothing;
 
--- 4. Automatic updated_at trigger
+-- 5. Automatic updated_at trigger
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
@@ -95,14 +103,20 @@ create trigger trg_participants_updated_at
   before update on public.participants
   for each row execute function public.set_updated_at();
 
+drop trigger if exists trg_sports_directors_updated_at on public.sports_directors;
+create trigger trg_sports_directors_updated_at
+  before update on public.sports_directors
+  for each row execute function public.set_updated_at();
+
 drop trigger if exists trg_certificate_settings_updated_at on public.certificate_settings;
 create trigger trg_certificate_settings_updated_at
   before update on public.certificate_settings
   for each row execute function public.set_updated_at();
 
--- 5. Row Level Security (RLS)
+-- 6. Row Level Security (RLS)
 alter table public.participants enable row level security;
 alter table public.certificate_claims enable row level security;
+alter table public.sports_directors enable row level security;
 alter table public.certificate_settings enable row level security;
 
 drop policy if exists "Admins can manage participants" on public.participants;
@@ -120,6 +134,21 @@ create policy "Admins can read certificate claims"
   to authenticated
   using (true);
 
+drop policy if exists "Anyone can view sports directors" on public.sports_directors;
+create policy "Anyone can view sports directors"
+  on public.sports_directors
+  for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Admins can manage sports directors" on public.sports_directors;
+create policy "Admins can manage sports directors"
+  on public.sports_directors
+  for all
+  to authenticated
+  using (true)
+  with check (true);
+
 drop policy if exists "Anyone can read certificate settings" on public.certificate_settings;
 create policy "Anyone can read certificate settings"
   on public.certificate_settings
@@ -135,7 +164,7 @@ create policy "Admins can update certificate settings"
   using (true)
   with check (true);
 
--- 6. Storage bucket for uploaded certificate templates
+-- 7. Storage bucket for uploaded certificate templates
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'certificates',
@@ -178,26 +207,34 @@ create policy "Admins can delete certificate templates"
   to authenticated
   using (bucket_id = 'certificates');
 
--- 7. Enable Supabase Realtime for live claim tracking in Admin Dashboard
+-- 8. Enable Supabase Realtime for live tracking
 do $$
 begin
   if not exists (
-    select 1
-    from pg_publication_tables
-    where pubname = 'supabase_realtime'
-      and schemaname = 'public'
-      and tablename = 'participants'
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'participants'
   ) then
     alter publication supabase_realtime add table public.participants;
   end if;
 
   if not exists (
-    select 1
-    from pg_publication_tables
-    where pubname = 'supabase_realtime'
-      and schemaname = 'public'
-      and tablename = 'certificate_claims'
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'certificate_claims'
   ) then
     alter publication supabase_realtime add table public.certificate_claims;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'sports_directors'
+  ) then
+    alter publication supabase_realtime add table public.sports_directors;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'certificate_settings'
+  ) then
+    alter publication supabase_realtime add table public.certificate_settings;
   end if;
 end $$;

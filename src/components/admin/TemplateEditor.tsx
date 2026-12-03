@@ -166,10 +166,7 @@ export function TemplateEditor({
   };
 
   const handleResetDefault = () => {
-    setDraft((prev) => ({
-      ...DEFAULT_CERTIFICATE_SETTINGS,
-      sports_contacts: prev.sports_contacts,
-    }));
+    setDraft({ ...DEFAULT_CERTIFICATE_SETTINGS });
     setMessage({
       type: "success",
       text: "Restored 2026 BUSA Marathon default alignment. Click Save to apply.",

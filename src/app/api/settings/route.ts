@@ -1,8 +1,5 @@
 import { NextResponse } from "next/server";
-import {
-  normalizeCertificateSettings,
-  normalizeSportsContacts,
-} from "@/lib/settings-utils";
+import { normalizeCertificateSettings } from "@/lib/settings-utils";
 import { requireAdmin } from "@/lib/supabase/auth";
 import {
   createServerSupabaseClient,
@@ -18,17 +15,13 @@ function sanitizeTemplateUrl(raw: unknown): string {
     return DEFAULT_CERTIFICATE_SETTINGS.template_url;
   }
   const trimmed = raw.trim();
-  if (
-    trimmed.startsWith("/") ||
-    /^https?:\/\//i.test(trimmed)
-  ) {
+  if (trimmed.startsWith("/") || /^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
   return DEFAULT_CERTIFICATE_SETTINGS.template_url;
 }
 
 export async function GET() {
-  // Use public/session client first since certificate_settings has public SELECT RLS
   const publicClient = await createServerSupabaseClient();
   if (publicClient) {
     const { data, error } = await publicClient
@@ -146,7 +139,6 @@ export async function PUT(request: Request) {
         ? body.text_transform
         : "none",
     text_shadow: Boolean(body.text_shadow),
-    sports_contacts: normalizeSportsContacts(body.sports_contacts),
   };
 
   const supabase = await createServerSupabaseClient();
@@ -164,30 +156,6 @@ export async function PUT(request: Request) {
     .single();
 
   if (error) {
-    if (error.message.includes("sports_contacts")) {
-      const { sports_contacts: _ignored, ...withoutContacts } = sanitized;
-      const { data: fallbackData, error: fallbackError } = await supabase
-        .from("certificate_settings")
-        .upsert(withoutContacts, { onConflict: "id" })
-        .select("*")
-        .single();
-
-      if (fallbackError) {
-        return NextResponse.json(
-          { error: `Failed to save settings: ${fallbackError.message}` },
-          { status: 500 }
-        );
-      }
-
-      return NextResponse.json({
-        settings: normalizeCertificateSettings(
-          fallbackData as Record<string, unknown>
-        ),
-        warning:
-          "Template settings saved, but run supabase/enable-realtime.sql in Supabase SQL Editor to persist Sports Directorate contacts.",
-      });
-    }
-
     return NextResponse.json(
       { error: `Failed to save settings: ${error.message}` },
       { status: 500 }

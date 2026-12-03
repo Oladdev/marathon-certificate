@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
@@ -23,16 +23,18 @@ import {
   downloadCertificateAsPdf,
   downloadCertificateAsPng,
 } from "@/lib/certificate-renderer";
+import { normalizeCertificateSettings } from "@/lib/settings-utils";
+import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import {
   CertificateSettings,
   PublicParticipant,
-  SportsContact,
+  SportsDirector,
 } from "@/lib/types";
 import { BusaLoader } from "./BusaLoader";
 import { CertificatePreviewCanvas } from "./CertificatePreviewCanvas";
 
 interface ParticipantPortalProps {
-  sportsContacts: SportsContact[];
+  directors: SportsDirector[];
 }
 
 function buildWhatsAppHref(phone: string): string {
@@ -45,9 +47,9 @@ function buildWhatsAppHref(phone: string): string {
   )}`;
 }
 
-export function ParticipantPortal({
-  sportsContacts,
-}: ParticipantPortalProps) {
+export function ParticipantPortal({ directors }: ParticipantPortalProps) {
+  const [liveDirectors, setLiveDirectors] =
+    useState<SportsDirector[]>(directors);
   const [fullName, setFullName] = useState("");
   const [matricNumber, setMatricNumber] = useState("");
   const [searching, setSearching] = useState(false);
@@ -61,10 +63,54 @@ export function ParticipantPortal({
   >(null);
   const [downloadSuccess, setDownloadSuccess] = useState<string | null>(null);
 
-  const activeContacts =
-    settings?.sports_contacts && settings.sports_contacts.length > 0
-      ? settings.sports_contacts
-      : sportsContacts;
+  // Sync server-rendered directors prop
+  useEffect(() => {
+    setLiveDirectors(directors);
+  }, [directors]);
+
+  // Subscribe to Supabase Realtime so admin edits to directors & template reflect live without refresh
+  useEffect(() => {
+    const supabase = createBrowserSupabaseClient();
+    if (!supabase) return;
+
+    const refreshDirectors = async () => {
+      try {
+        const res = await fetch("/api/directors", { cache: "no-store" });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (Array.isArray(json.directors)) {
+          setLiveDirectors(json.directors);
+        }
+      } catch {
+        // Non-blocking refresh
+      }
+    };
+
+    const channel = supabase
+      .channel("busa-public-realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "sports_directors" },
+        () => {
+          refreshDirectors();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "certificate_settings" },
+        (payload) => {
+          const updated = normalizeCertificateSettings(
+            payload.new as Record<string, unknown>
+          );
+          setSettings((prev) => (prev ? updated : prev));
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
 
   const performLookup = async (nameInput: string, matricInput: string) => {
     const trimmedName = nameInput.trim();
@@ -463,7 +509,7 @@ export function ParticipantPortal({
           </div>
 
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
-            {activeContacts.map((contact) => {
+            {liveDirectors.map((contact) => {
               const whatsappUrl = contact.phone
                 ? buildWhatsAppHref(contact.phone)
                 : "";

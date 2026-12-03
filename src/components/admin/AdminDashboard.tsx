@@ -20,12 +20,14 @@ import {
   formatClaimTimestamp,
   formatRelativeTime,
 } from "@/lib/date-utils";
+import { normalizeCertificateSettings } from "@/lib/settings-utils";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import {
   CertificateClaim,
   CertificateSettings,
   DEFAULT_CERTIFICATE_SETTINGS,
   Participant,
+  SportsDirector,
 } from "@/lib/types";
 import { BusaLoader } from "../BusaLoader";
 import { LiveClaimsFeed } from "./LiveClaimsFeed";
@@ -45,6 +47,8 @@ export function AdminDashboard({ adminEmail }: AdminDashboardProps) {
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [claims, setClaims] = useState<CertificateClaim[]>([]);
   const [claimsTableReady, setClaimsTableReady] = useState(true);
+  const [directors, setDirectors] = useState<SportsDirector[]>([]);
+  const [directorsTableReady, setDirectorsTableReady] = useState(true);
   const [settings, setSettings] = useState<CertificateSettings>(
     DEFAULT_CERTIFICATE_SETTINGS
   );
@@ -60,12 +64,14 @@ export function AdminDashboard({ adminEmail }: AdminDashboardProps) {
   const loadData = useCallback(async () => {
     setError(null);
     try {
-      const [partRes, setRes, claimsRes, healthRes] = await Promise.all([
-        fetch("/api/admin/participants", { cache: "no-store" }),
-        fetch("/api/settings", { cache: "no-store" }),
-        fetch("/api/admin/claims", { cache: "no-store" }),
-        fetch("/api/admin/health", { cache: "no-store" }),
-      ]);
+      const [partRes, setRes, claimsRes, healthRes, directorsRes] =
+        await Promise.all([
+          fetch("/api/admin/participants", { cache: "no-store" }),
+          fetch("/api/settings", { cache: "no-store" }),
+          fetch("/api/admin/claims", { cache: "no-store" }),
+          fetch("/api/admin/health", { cache: "no-store" }),
+          fetch("/api/directors", { cache: "no-store" }),
+        ]);
 
       if (partRes.status === 401) {
         router.refresh();
@@ -76,6 +82,7 @@ export function AdminDashboard({ adminEmail }: AdminDashboardProps) {
       const setJson = await setRes.json();
       const claimsJson = await claimsRes.json();
       const healthJson = healthRes.ok ? await healthRes.json() : null;
+      const directorsJson = directorsRes.ok ? await directorsRes.json() : null;
 
       if (!partRes.ok) {
         setError(partJson.error || "Unable to load participants.");
@@ -90,6 +97,11 @@ export function AdminDashboard({ adminEmail }: AdminDashboardProps) {
       if (claimsRes.ok) {
         setClaims(claimsJson.claims ?? []);
         setClaimsTableReady(Boolean(claimsJson.claimsTableReady));
+      }
+
+      if (directorsJson) {
+        setDirectors(directorsJson.directors ?? []);
+        setDirectorsTableReady(Boolean(directorsJson.tableReady));
       }
 
       if (healthJson) {
@@ -170,6 +182,30 @@ export function AdminDashboard({ adminEmail }: AdminDashboardProps) {
           );
           showToast(
             `${newClaim.full_name} (${newClaim.matric_number}) downloaded their ${newClaim.format.toUpperCase()} certificate!`
+          );
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "sports_directors" },
+        () => {
+          fetch("/api/directors", { cache: "no-store" })
+            .then((r) => r.json())
+            .then((j) => {
+              if (j.directors) {
+                setDirectors(j.directors);
+                setDirectorsTableReady(Boolean(j.tableReady));
+              }
+            })
+            .catch(() => {});
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "certificate_settings" },
+        (payload) => {
+          setSettings(
+            normalizeCertificateSettings(payload.new as Record<string, unknown>)
           );
         }
       )
@@ -469,8 +505,9 @@ export function AdminDashboard({ adminEmail }: AdminDashboardProps) {
           />
         ) : (
           <SportsContactsManager
-            settings={settings}
-            onSettingsSaved={(updated) => setSettings(updated)}
+            directors={directors}
+            tableReady={directorsTableReady}
+            onRefresh={loadData}
           />
         )}
       </main>
