@@ -6,15 +6,8 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
-  const supabaseConfigured = isSupabaseConfigured();
-
-  if (!supabaseConfigured) {
-    return (
-      <AdminDashboard
-        supabaseConfigured={false}
-        adminEmail="local-preview@busa.local"
-      />
-    );
+  if (!isSupabaseConfigured()) {
+    return <AdminLoginForm />;
   }
 
   const supabase = await createServerSupabaseClient();
@@ -26,10 +19,5 @@ export default async function AdminPage() {
     return <AdminLoginForm />;
   }
 
-  return (
-    <AdminDashboard
-      supabaseConfigured={true}
-      adminEmail={user.email ?? null}
-    />
-  );
+  return <AdminDashboard adminEmail={user.email ?? null} />;
 }

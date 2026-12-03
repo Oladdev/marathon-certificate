@@ -43,15 +43,6 @@ export async function POST(request: Request) {
     );
   }
 
-  const arrayBuffer = await file.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-
-  if (auth.mode === "demo") {
-    const base64 = buffer.toString("base64");
-    const dataUrl = `data:${file.type};base64,${base64}`;
-    return NextResponse.json({ url: dataUrl, mode: "demo" });
-  }
-
   const supabase = await createServerSupabaseClient();
   if (!supabase) {
     return NextResponse.json(
@@ -59,6 +50,9 @@ export async function POST(request: Request) {
       { status: 500 }
     );
   }
+
+  const arrayBuffer = await file.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
 
   const ext =
     file.type === "image/png"
@@ -86,5 +80,5 @@ export async function POST(request: Request) {
     data: { publicUrl },
   } = supabase.storage.from("certificates").getPublicUrl(filePath);
 
-  return NextResponse.json({ url: publicUrl, mode: "supabase" });
+  return NextResponse.json({ url: publicUrl });
 }

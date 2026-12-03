@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { getDemoStore } from "@/lib/demo-store";
-import { normalizeCertificateSettings } from "@/lib/settings-utils";
+import {
+  normalizeCertificateSettings,
+  normalizeSportsContacts,
+} from "@/lib/settings-utils";
 import { requireAdmin } from "@/lib/supabase/auth";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
   createServerSupabaseClient,
   createServiceRoleClient,
@@ -13,20 +14,12 @@ import {
 } from "@/lib/types";
 
 export async function GET() {
-  if (!isSupabaseConfigured()) {
-    return NextResponse.json({
-      settings: getDemoStore().settings,
-      mode: "demo",
-    });
-  }
-
   const supabase =
     createServiceRoleClient() ?? (await createServerSupabaseClient());
 
   if (!supabase) {
     return NextResponse.json({
       settings: DEFAULT_CERTIFICATE_SETTINGS,
-      mode: "supabase",
     });
   }
 
@@ -39,13 +32,11 @@ export async function GET() {
   if (error || !data) {
     return NextResponse.json({
       settings: DEFAULT_CERTIFICATE_SETTINGS,
-      mode: "supabase",
     });
   }
 
   return NextResponse.json({
     settings: normalizeCertificateSettings(data as Record<string, unknown>),
-    mode: "supabase",
   });
 }
 
@@ -59,7 +50,10 @@ export async function PUT(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid JSON payload." },
+      { status: 400 }
+    );
   }
 
   const sanitized: CertificateSettings = {
@@ -121,21 +115,18 @@ export async function PUT(request: Request) {
       DEFAULT_CERTIFICATE_SETTINGS.letter_spacing
     ),
     text_color:
-      typeof body.text_color === "string" && /^#[0-9a-fA-F]{6}$/.test(body.text_color)
+      typeof body.text_color === "string" &&
+      /^#[0-9a-fA-F]{6}$/.test(body.text_color)
         ? body.text_color
         : DEFAULT_CERTIFICATE_SETTINGS.text_color,
     text_transform:
-      body.text_transform === "uppercase" || body.text_transform === "capitalize"
+      body.text_transform === "uppercase" ||
+      body.text_transform === "capitalize"
         ? body.text_transform
         : "none",
     text_shadow: Boolean(body.text_shadow),
+    sports_contacts: normalizeSportsContacts(body.sports_contacts),
   };
-
-  if (auth.mode === "demo") {
-    const store = getDemoStore();
-    store.settings = { ...sanitized, updated_at: new Date().toISOString() };
-    return NextResponse.json({ settings: store.settings, mode: "demo" });
-  }
 
   const supabase = await createServerSupabaseClient();
   if (!supabase) {
@@ -152,6 +143,31 @@ export async function PUT(request: Request) {
     .single();
 
   if (error) {
+    // Graceful fallback if sports_contacts column hasn't been added yet via enable-realtime.sql
+    if (error.message.includes("sports_contacts")) {
+      const { sports_contacts: _ignored, ...withoutContacts } = sanitized;
+      const { data: fallbackData, error: fallbackError } = await supabase
+        .from("certificate_settings")
+        .upsert(withoutContacts, { onConflict: "id" })
+        .select("*")
+        .single();
+
+      if (fallbackError) {
+        return NextResponse.json(
+          { error: `Failed to save settings: ${fallbackError.message}` },
+          { status: 500 }
+        );
+      }
+
+      return NextResponse.json({
+        settings: normalizeCertificateSettings(
+          fallbackData as Record<string, unknown>
+        ),
+        warning:
+          "Template settings saved, but run supabase/enable-realtime.sql in Supabase SQL Editor to persist Sports Directorate contacts.",
+      });
+    }
+
     return NextResponse.json(
       { error: `Failed to save settings: ${error.message}` },
       { status: 500 }
@@ -160,7 +176,6 @@ export async function PUT(request: Request) {
 
   return NextResponse.json({
     settings: normalizeCertificateSettings(data as Record<string, unknown>),
-    mode: "supabase",
   });
 }
 

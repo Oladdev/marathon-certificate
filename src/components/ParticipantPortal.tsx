@@ -7,28 +7,49 @@ import {
   CheckCircle2,
   Download,
   FileDown,
+  Hash,
+  HelpCircle,
   ImageDown,
   Loader2,
-  Search,
+  Mail,
+  MapPin,
+  MessageCircle,
+  Phone,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
-  RotateCcw,
+  User,
 } from "lucide-react";
 import {
   downloadCertificateAsPdf,
   downloadCertificateAsPng,
 } from "@/lib/certificate-renderer";
-import { CertificateSettings, PublicParticipant } from "@/lib/types";
+import {
+  CertificateSettings,
+  PublicParticipant,
+  SportsContact,
+} from "@/lib/types";
 import { CertificatePreviewCanvas } from "./CertificatePreviewCanvas";
 
 interface ParticipantPortalProps {
-  supabaseConfigured: boolean;
+  sportsContacts: SportsContact[];
+}
+
+function buildWhatsAppHref(phone: string): string {
+  const digits = phone.replace(/[^\d]/g, "");
+  if (!digits) return "";
+  // Normalize Nigerian local numbers (e.g., 080... -> 23480...)
+  const intl = digits.startsWith("0") ? `234${digits.slice(1)}` : digits;
+  return `https://wa.me/${intl}?text=${encodeURIComponent(
+    "Hello, I need help downloading my 2026 BUSA Marathon Certificate."
+  )}`;
 }
 
 export function ParticipantPortal({
-  supabaseConfigured,
+  sportsContacts,
 }: ParticipantPortalProps) {
-  const [query, setQuery] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [matricNumber, setMatricNumber] = useState("");
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [participant, setParticipant] = useState<PublicParticipant | null>(
@@ -40,10 +61,17 @@ export function ParticipantPortal({
   >(null);
   const [downloadSuccess, setDownloadSuccess] = useState<string | null>(null);
 
-  const performLookup = async (searchText: string) => {
-    const trimmed = searchText.trim();
-    if (!trimmed) {
-      setError("Please enter your Bib Number or registered Email address.");
+  const activeContacts =
+    settings?.sports_contacts && settings.sports_contacts.length > 0
+      ? settings.sports_contacts
+      : sportsContacts;
+
+  const performLookup = async (nameInput: string, matricInput: string) => {
+    const trimmedName = nameInput.trim();
+    const trimmedMatric = matricInput.trim();
+
+    if (!trimmedName || !trimmedMatric) {
+      setError("Please enter both your Full Name and Matriculation Number.");
       return;
     }
 
@@ -55,7 +83,10 @@ export function ParticipantPortal({
       const response = await fetch("/api/lookup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: trimmed }),
+        body: JSON.stringify({
+          fullName: trimmedName,
+          matricNumber: trimmedMatric,
+        }),
       });
 
       const data = await response.json();
@@ -63,7 +94,7 @@ export function ParticipantPortal({
       if (!response.ok) {
         setParticipant(null);
         setSettings(null);
-        setError(data.error || "Participant not found.");
+        setError(data.error || "Participant could not be verified.");
         return;
       }
 
@@ -78,18 +109,21 @@ export function ParticipantPortal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    performLookup(query);
+    performLookup(fullName, matricNumber);
   };
 
-  const trackDownload = async (participantId: string) => {
+  const trackDownload = async (
+    participantId: string,
+    format: "pdf" | "png"
+  ) => {
     try {
       await fetch("/api/downloads", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ participantId }),
+        body: JSON.stringify({ participantId, format }),
       });
     } catch {
-      // Non-blocking analytics call
+      // Non-blocking realtime claim tracking
     }
   };
 
@@ -106,7 +140,7 @@ export function ParticipantPortal({
         await downloadCertificateAsPng(participant.full_name, settings);
       }
 
-      trackDownload(participant.id);
+      await trackDownload(participant.id, format);
       setDownloadSuccess(
         format === "pdf"
           ? "Your print-ready PDF certificate has been downloaded!"
@@ -128,7 +162,8 @@ export function ParticipantPortal({
     setSettings(null);
     setError(null);
     setDownloadSuccess(null);
-    setQuery("");
+    setFullName("");
+    setMatricNumber("");
   };
 
   return (
@@ -160,28 +195,12 @@ export function ParticipantPortal({
         </div>
       </header>
 
-      {/* Local Preview Banner when Supabase is not yet connected */}
-      {!supabaseConfigured && (
-        <div className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-center text-xs text-amber-900">
-          <span className="font-semibold">Local Preview Mode:</span> Using
-          sample runner data until Supabase keys are added to{" "}
-          <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">
-            .env.local
-          </code>
-          . Visit{" "}
-          <Link href="/admin" className="font-semibold underline">
-            Admin Portal
-          </Link>{" "}
-          to manage participants or customize the template.
-        </div>
-      )}
-
       {/* Hero Section */}
       <section className="busa-hero-pattern relative overflow-hidden pb-24 pt-14 text-white sm:pb-28 sm:pt-20">
         <div className="mx-auto max-w-4xl px-4 text-center sm:px-6">
           <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-[#e5c267]/40 bg-[#e5c267]/10 px-4 py-1.5 text-xs font-semibold tracking-wider text-[#f4df9e] uppercase">
             <Sparkles className="h-3.5 w-3.5" />
-            Official Finisher &amp; Participation Certificates • Nov 29, 2026
+            Official Certificates of Participation • Nov 29, 2026
           </div>
 
           <h1 className="font-serif text-3xl font-bold tracking-tight text-white sm:text-5xl">
@@ -192,45 +211,74 @@ export function ParticipantPortal({
 
           <p className="mx-auto mt-4 max-w-2xl text-sm leading-relaxed text-blue-100 sm:text-base">
             Thank you for running with us! Enter your{" "}
-            <strong className="font-semibold text-white">Bib Number</strong> or{" "}
+            <strong className="font-semibold text-white">Full Name</strong> and{" "}
             <strong className="font-semibold text-white">
-              registered Email address
+              Matriculation Number
             </strong>{" "}
-            below to instantly verify your participation and download your
-            personalized certificate.
+            below to verify your participation and download your personalized
+            certificate.
           </p>
         </div>
       </section>
 
       {/* Main Content Card */}
-      <main className="mx-auto -mt-16 w-full max-w-4xl flex-1 px-4 pb-16 sm:px-6">
+      <main className="mx-auto -mt-16 w-full max-w-4xl flex-1 space-y-8 px-4 pb-16 sm:px-6">
         <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xl shadow-slate-900/5 sm:p-8">
           <form onSubmit={handleSubmit} className="space-y-4">
-            <label
-              htmlFor="lookup-input"
-              className="block text-sm font-semibold text-slate-800"
-            >
-              Bib Number or Email Address
-            </label>
-
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
-                <input
-                  id="lookup-input"
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="e.g., BUSA-001 or yourname@babcock.edu.ng"
-                  autoComplete="email"
-                  className="w-full rounded-xl border border-slate-300 bg-slate-50 py-3.5 pl-11 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0e257e] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0e257e]/10"
-                />
+            <div className="grid gap-4 sm:grid-cols-12">
+              <div className="sm:col-span-7">
+                <label
+                  htmlFor="lookup-name"
+                  className="mb-1.5 block text-sm font-semibold text-slate-800"
+                >
+                  Full Name
+                </label>
+                <div className="relative">
+                  <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="lookup-name"
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="e.g., John and Jane Doe"
+                    autoComplete="name"
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 py-3.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0e257e] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0e257e]/10"
+                  />
+                </div>
               </div>
+
+              <div className="sm:col-span-5">
+                <label
+                  htmlFor="lookup-matric"
+                  className="mb-1.5 block text-sm font-semibold text-slate-800"
+                >
+                  Matriculation Number
+                </label>
+                <div className="relative">
+                  <Hash className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="lookup-matric"
+                    type="text"
+                    required
+                    value={matricNumber}
+                    onChange={(e) => setMatricNumber(e.target.value)}
+                    placeholder="e.g., 25/0000"
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 py-3.5 pl-10 pr-4 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#0e257e] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0e257e]/10"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col items-stretch justify-between gap-3 pt-1 sm:flex-row sm:items-center">
+              <p className="text-xs text-slate-500">
+                Works whether you enter Surname First or First Name First.
+              </p>
 
               <button
                 type="submit"
                 disabled={searching}
-                className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0e257e] px-6 py-3.5 text-sm font-semibold text-white shadow-md shadow-[#0e257e]/20 transition hover:bg-[#15339e] disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#0e257e] px-7 py-3.5 text-sm font-semibold text-white shadow-md shadow-[#0e257e]/20 transition hover:bg-[#15339e] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {searching ? (
                   <>
@@ -245,27 +293,6 @@ export function ParticipantPortal({
                 )}
               </button>
             </div>
-
-            {!supabaseConfigured && !participant && (
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-slate-500">
-                <span>Try a sample runner:</span>
-                {["BUSA-001", "demo@babcock.edu.ng", "BUSA-003"].map(
-                  (sample) => (
-                    <button
-                      key={sample}
-                      type="button"
-                      onClick={() => {
-                        setQuery(sample);
-                        performLookup(sample);
-                      }}
-                      className="cursor-pointer rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 font-medium text-slate-700 transition hover:border-[#0e257e]/30 hover:bg-[#0e257e]/5 hover:text-[#0e257e]"
-                    >
-                      {sample}
-                    </button>
-                  )
-                )}
-              </div>
-            )}
           </form>
 
           {/* Error Alert */}
@@ -290,14 +317,12 @@ export function ParticipantPortal({
                   <h2 className="mt-2 font-serif text-2xl font-bold text-slate-900">
                     Congratulations, {participant.full_name}!
                   </h2>
-                  {participant.bib_number && (
-                    <p className="mt-0.5 text-sm text-slate-500">
-                      Bib Number:{" "}
-                      <span className="font-semibold text-slate-800">
-                        {participant.bib_number}
-                      </span>
-                    </p>
-                  )}
+                  <p className="mt-0.5 text-sm text-slate-500">
+                    Matric Number:{" "}
+                    <span className="font-mono font-semibold text-slate-800">
+                      {participant.matric_number}
+                    </span>
+                  </p>
                 </div>
 
                 <button
@@ -364,8 +389,8 @@ export function ParticipantPortal({
                   1. Verify Identity
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  Enter the exact Bib Number or Email you used to register for
-                  the 2026 BUSA Marathon.
+                  Enter your Full Name and Babcock Matriculation Number as
+                  registered for the 2026 BUSA Marathon.
                 </p>
               </div>
               <div className="rounded-xl bg-slate-50 p-4">
@@ -373,8 +398,8 @@ export function ParticipantPortal({
                   2. Live Preview
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  Check that your full name appears accurately on your official
-                  Certificate of Participation.
+                  Confirm that your full name appears accurately on your
+                  official Certificate of Participation.
                 </p>
               </div>
               <div className="rounded-xl bg-slate-50 p-4">
@@ -389,16 +414,106 @@ export function ParticipantPortal({
             </div>
           )}
         </div>
+
+        {/* Directorate of Sports Support Contacts Card */}
+        <section
+          id="sports-directorate-contact"
+          className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm sm:p-8"
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0e257e]/10 text-[#0e257e]">
+              <HelpCircle className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Having Issues? Contact the BUSA Directorate of Sports
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                If your name has a typo, your matric number is not recognized,
+                or you need any assistance claiming your certificate, please
+                reach out to any of the BUSA Sports Directorate officials below.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            {activeContacts.map((contact) => {
+              const whatsappUrl = contact.phone
+                ? buildWhatsAppHref(contact.phone)
+                : "";
+              return (
+                <div
+                  key={contact.id}
+                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-4 transition hover:border-[#0e257e]/30 hover:bg-white"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">
+                      {contact.name}
+                    </p>
+                    <p className="text-xs font-semibold text-[#0e257e]">
+                      {contact.role}
+                    </p>
+                    {contact.campus && (
+                      <p className="mt-1 inline-flex items-center gap-1 text-xs text-slate-500">
+                        <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                        {contact.campus}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="mt-3.5 space-y-2 border-t border-slate-200/70 pt-3">
+                    {contact.phone ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={`tel:${contact.phone.replace(/\s+/g, "")}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-[#0e257e]/40 hover:text-[#0e257e]"
+                        >
+                          <Phone className="h-3.5 w-3.5 text-[#0e257e]" />
+                          {contact.phone}
+                        </a>
+                        {whatsappUrl && (
+                          <a
+                            href={whatsappUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200 transition hover:bg-emerald-100"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            WhatsApp
+                          </a>
+                        )}
+                      </div>
+                    ) : null}
+
+                    {contact.email ? (
+                      <a
+                        href={`mailto:${contact.email}`}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 transition hover:text-[#0e257e]"
+                      >
+                        <Mail className="h-3.5 w-3.5 text-slate-400" />
+                        {contact.email}
+                      </a>
+                    ) : null}
+
+                    {!contact.phone && !contact.email && (
+                      <p className="text-xs text-slate-500">
+                        Contact via the BUSA Sports Directorate office.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       </main>
 
       {/* Footer */}
       <footer className="border-t border-slate-200 bg-white py-6 text-center text-xs text-slate-500">
         <p className="font-medium text-slate-700">
-          Babcock University Students Association (BUSA) — Sports Directorate
+          Babcock University Students Association (BUSA) — Directorate of Sports
         </p>
-        <p className="mt-1">
-          Need a name correction? Contact the BUSA Sports Desk.
-        </p>
+        <p className="mt-1">2026 BUSA Marathon • Official Certificate Portal</p>
       </footer>
     </div>
   );

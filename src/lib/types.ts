@@ -1,5 +1,33 @@
 export type TextTransformOption = "none" | "uppercase" | "capitalize";
 
+export interface SportsContact {
+  id: string;
+  name: string;
+  role: string;
+  campus: string;
+  phone: string;
+  email: string;
+}
+
+export const DEFAULT_SPORTS_CONTACTS: SportsContact[] = [
+  {
+    id: "main-campus-director",
+    name: "Ojonta Uzuoma",
+    role: "Director of Sports",
+    campus: "Main Campus (Ilishan-Remo)",
+    phone: "",
+    email: "",
+  },
+  {
+    id: "iperu-campus-director",
+    name: "Oba Adedeji",
+    role: "Director of Sports",
+    campus: "Iperu Campus",
+    phone: "",
+    email: "",
+  },
+];
+
 export interface CertificateSettings {
   id: number;
   template_url: string;
@@ -16,24 +44,34 @@ export interface CertificateSettings {
   text_color: string;
   text_transform: TextTransformOption;
   text_shadow: boolean;
+  sports_contacts: SportsContact[];
   updated_at?: string;
 }
 
 export interface Participant {
   id: string;
   full_name: string;
-  email: string | null;
-  bib_number: string | null;
+  matric_number: string;
   download_count: number;
+  first_downloaded_at: string | null;
   last_downloaded_at: string | null;
   created_at: string;
   updated_at?: string;
 }
 
+export interface CertificateClaim {
+  id: string;
+  participant_id: string;
+  full_name: string;
+  matric_number: string;
+  format: "pdf" | "png";
+  claimed_at: string;
+}
+
 export interface PublicParticipant {
   id: string;
   full_name: string;
-  bib_number: string | null;
+  matric_number: string;
   download_count: number;
 }
 
@@ -53,6 +91,7 @@ export const DEFAULT_CERTIFICATE_SETTINGS: CertificateSettings = {
   text_color: "#FFFFFF",
   text_transform: "none",
   text_shadow: true,
+  sports_contacts: DEFAULT_SPORTS_CONTACTS,
 };
 
 export interface CertificateFontOption {

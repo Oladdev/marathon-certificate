@@ -7,7 +7,7 @@ const GOOGLE_FONTS_URL =
 export const metadata: Metadata = {
   title: "2026 BUSA Marathon — Official Certificate Portal",
   description:
-    "Verify your registration by Bib Number or Email and download your official 2026 Babcock University Students Association (BUSA) Marathon Certificate of Participation.",
+    "Verify your registration with your Full Name and Matriculation Number and download your official 2026 Babcock University Students Association (BUSA) Marathon Certificate of Participation.",
 };
 
 export default function RootLayout({

@@ -1,36 +1,43 @@
 -- ============================================================================
 -- BUSA Marathon 2026 Certificate Portal - Supabase Database Schema
--- Run this entire script once in Supabase Dashboard -> SQL Editor -> New Query
+-- Run this in Supabase Dashboard -> SQL Editor -> New Query
 -- ============================================================================
 
--- 1. Participants table
+-- 1. Participants table (Full Name + Matriculation Number + Claim Tracking)
 create table if not exists public.participants (
   id uuid primary key default gen_random_uuid(),
   full_name text not null,
-  email text,
-  bib_number text,
+  matric_number text not null,
   download_count integer not null default 0,
+  first_downloaded_at timestamptz,
   last_downloaded_at timestamptz,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  constraint participants_identifier_check check (
-    coalesce(nullif(trim(email), ''), nullif(trim(bib_number), '')) is not null
-  )
+  updated_at timestamptz not null default now()
 );
 
--- Case-insensitive unique indexes on email and bib_number (ignoring NULL/blank)
-create unique index if not exists participants_email_unique_idx
-  on public.participants (lower(trim(email)))
-  where email is not null and trim(email) <> '';
-
-create unique index if not exists participants_bib_unique_idx
-  on public.participants (upper(trim(bib_number)))
-  where bib_number is not null and trim(bib_number) <> '';
+create unique index if not exists participants_matric_unique_idx
+  on public.participants (upper(trim(matric_number)));
 
 create index if not exists participants_full_name_idx
   on public.participants (full_name);
 
--- 2. Certificate template & text overlay settings (singleton row id = 1)
+-- 2. Realtime Certificate Claim Audit Log (tracks every single claim + format + exact time)
+create table if not exists public.certificate_claims (
+  id uuid primary key default gen_random_uuid(),
+  participant_id uuid not null references public.participants(id) on delete cascade,
+  full_name text not null,
+  matric_number text not null,
+  format text not null check (format in ('pdf', 'png')),
+  claimed_at timestamptz not null default now()
+);
+
+create index if not exists certificate_claims_claimed_at_idx
+  on public.certificate_claims (claimed_at desc);
+
+create index if not exists certificate_claims_participant_id_idx
+  on public.certificate_claims (participant_id);
+
+-- 3. Certificate template, text settings & Directorate of Sports contacts (singleton id = 1)
 create table if not exists public.certificate_settings (
   id integer primary key default 1 check (id = 1),
   template_url text not null default '/default-certificate.png',
@@ -47,15 +54,32 @@ create table if not exists public.certificate_settings (
   text_color text not null default '#FFFFFF',
   text_transform text not null default 'none',
   text_shadow boolean not null default true,
+  sports_contacts jsonb not null default '[
+    {
+      "id": "main-campus-director",
+      "name": "Ojonta Uzuoma",
+      "role": "Director of Sports",
+      "campus": "Main Campus (Ilishan-Remo)",
+      "phone": "",
+      "email": ""
+    },
+    {
+      "id": "iperu-campus-director",
+      "name": "Oba Adedeji",
+      "role": "Director of Sports",
+      "campus": "Iperu Campus",
+      "phone": "",
+      "email": ""
+    }
+  ]'::jsonb,
   updated_at timestamptz not null default now()
 );
 
--- Insert default row pre-calibrated for the 2026 BUSA Marathon certificate
 insert into public.certificate_settings (id)
 values (1)
 on conflict (id) do nothing;
 
--- 3. Automatic updated_at trigger
+-- 4. Automatic updated_at trigger
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
@@ -76,12 +100,11 @@ create trigger trg_certificate_settings_updated_at
   before update on public.certificate_settings
   for each row execute function public.set_updated_at();
 
--- 4. Row Level Security (RLS)
+-- 5. Row Level Security (RLS)
 alter table public.participants enable row level security;
+alter table public.certificate_claims enable row level security;
 alter table public.certificate_settings enable row level security;
 
--- Participants: ONLY authenticated admins can read/write directly.
--- Public runners look up their own certificate via the /api/lookup server route.
 drop policy if exists "Admins can manage participants" on public.participants;
 create policy "Admins can manage participants"
   on public.participants
@@ -90,7 +113,13 @@ create policy "Admins can manage participants"
   using (true)
   with check (true);
 
--- Certificate settings: Public can read active layout; only admins can update.
+drop policy if exists "Admins can read certificate claims" on public.certificate_claims;
+create policy "Admins can read certificate claims"
+  on public.certificate_claims
+  for select
+  to authenticated
+  using (true);
+
 drop policy if exists "Anyone can read certificate settings" on public.certificate_settings;
 create policy "Anyone can read certificate settings"
   on public.certificate_settings
@@ -106,13 +135,13 @@ create policy "Admins can update certificate settings"
   using (true)
   with check (true);
 
--- 5. Storage bucket for uploaded certificate templates
+-- 6. Storage bucket for uploaded certificate templates
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'certificates',
   'certificates',
   true,
-  10485760, -- 10 MB
+  10485760,
   array['image/png', 'image/jpeg', 'image/webp']
 )
 on conflict (id) do update set
@@ -148,3 +177,27 @@ create policy "Admins can delete certificate templates"
   for delete
   to authenticated
   using (bucket_id = 'certificates');
+
+-- 7. Enable Supabase Realtime for live claim tracking in Admin Dashboard
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'participants'
+  ) then
+    alter publication supabase_realtime add table public.participants;
+  end if;
+
+  if not exists (
+    select 1
+    from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'certificate_claims'
+  ) then
+    alter publication supabase_realtime add table public.certificate_claims;
+  end if;
+end $$;

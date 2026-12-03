@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getDemoStore } from "@/lib/demo-store";
+import { normalizeMatricNumber } from "@/lib/name-match";
 import { requireAdmin } from "@/lib/supabase/auth";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
@@ -14,10 +14,13 @@ export async function PATCH(
 
   const { id } = await context.params;
   if (!id) {
-    return NextResponse.json({ error: "Missing participant ID." }, { status: 400 });
+    return NextResponse.json(
+      { error: "Missing participant ID." },
+      { status: 400 }
+    );
   }
 
-  let body: { full_name?: string; email?: string | null; bib_number?: string | null };
+  let body: { full_name?: string; matric_number?: string };
   try {
     body = await request.json();
   } catch {
@@ -25,15 +28,13 @@ export async function PATCH(
   }
 
   const full_name =
-    typeof body.full_name === "string" ? body.full_name.trim() : "";
-  const email =
-    typeof body.email === "string" && body.email.trim()
-      ? body.email.trim().toLowerCase()
-      : null;
-  const bib_number =
-    typeof body.bib_number === "string" && body.bib_number.trim()
-      ? body.bib_number.trim().toUpperCase()
-      : null;
+    typeof body.full_name === "string"
+      ? body.full_name.replace(/\s+/g, " ").trim()
+      : "";
+  const matric_number =
+    typeof body.matric_number === "string"
+      ? normalizeMatricNumber(body.matric_number)
+      : "";
 
   if (!full_name) {
     return NextResponse.json(
@@ -41,29 +42,11 @@ export async function PATCH(
       { status: 400 }
     );
   }
-  if (!email && !bib_number) {
+  if (!matric_number) {
     return NextResponse.json(
-      { error: "Provide at least a Bib Number or Email." },
+      { error: "Matriculation number is required." },
       { status: 400 }
     );
-  }
-
-  if (auth.mode === "demo") {
-    const store = getDemoStore();
-    const target = store.participants.find((p) => p.id === id);
-    if (!target) {
-      return NextResponse.json(
-        { error: "Participant not found." },
-        { status: 404 }
-      );
-    }
-
-    target.full_name = full_name;
-    target.email = email;
-    target.bib_number = bib_number;
-    target.updated_at = new Date().toISOString();
-
-    return NextResponse.json({ participant: target, mode: "demo" });
   }
 
   const supabase = await createServerSupabaseClient();
@@ -76,7 +59,7 @@ export async function PATCH(
 
   const { data, error } = await supabase
     .from("participants")
-    .update({ full_name, email, bib_number })
+    .update({ full_name, matric_number })
     .eq("id", id)
     .select("*")
     .single();
@@ -86,14 +69,14 @@ export async function PATCH(
     return NextResponse.json(
       {
         error: isUnique
-          ? "Another participant already uses that Bib Number or Email."
+          ? "Another participant already uses that Matriculation Number."
           : error.message,
       },
       { status: isUnique ? 409 : 500 }
     );
   }
 
-  return NextResponse.json({ participant: data, mode: "supabase" });
+  return NextResponse.json({ participant: data });
 }
 
 export async function DELETE(
@@ -107,20 +90,10 @@ export async function DELETE(
 
   const { id } = await context.params;
   if (!id) {
-    return NextResponse.json({ error: "Missing participant ID." }, { status: 400 });
-  }
-
-  if (auth.mode === "demo") {
-    const store = getDemoStore();
-    const initialLen = store.participants.length;
-    store.participants = store.participants.filter((p) => p.id !== id);
-    if (store.participants.length === initialLen) {
-      return NextResponse.json(
-        { error: "Participant not found." },
-        { status: 404 }
-      );
-    }
-    return NextResponse.json({ ok: true, mode: "demo" });
+    return NextResponse.json(
+      { error: "Missing participant ID." },
+      { status: 400 }
+    );
   }
 
   const supabase = await createServerSupabaseClient();
@@ -139,5 +112,5 @@ export async function DELETE(
     );
   }
 
-  return NextResponse.json({ ok: true, mode: "supabase" });
+  return NextResponse.json({ ok: true });
 }

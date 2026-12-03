@@ -1,10 +1,49 @@
-import { CertificateSettings, DEFAULT_CERTIFICATE_SETTINGS } from "./types";
+import {
+  CertificateSettings,
+  DEFAULT_CERTIFICATE_SETTINGS,
+  DEFAULT_SPORTS_CONTACTS,
+  SportsContact,
+} from "./types";
+
+export function normalizeSportsContacts(raw: unknown): SportsContact[] {
+  if (!Array.isArray(raw)) {
+    return DEFAULT_SPORTS_CONTACTS.map((c) => ({ ...c }));
+  }
+
+  const cleaned: SportsContact[] = [];
+  raw.forEach((item, index) => {
+    if (!item || typeof item !== "object") return;
+    const record = item as Record<string, unknown>;
+    const name = typeof record.name === "string" ? record.name.trim() : "";
+    const role = typeof record.role === "string" ? record.role.trim() : "";
+    if (!name && !role) return;
+
+    cleaned.push({
+      id:
+        typeof record.id === "string" && record.id.trim()
+          ? record.id.trim()
+          : `contact-${index + 1}`,
+      name: name || "BUSA Sports Official",
+      role: role || "Directorate of Sports",
+      campus: typeof record.campus === "string" ? record.campus.trim() : "",
+      phone: typeof record.phone === "string" ? record.phone.trim() : "",
+      email: typeof record.email === "string" ? record.email.trim() : "",
+    });
+  });
+
+  return cleaned.length > 0
+    ? cleaned
+    : DEFAULT_SPORTS_CONTACTS.map((c) => ({ ...c }));
+}
 
 export function normalizeCertificateSettings(
   raw: Record<string, unknown> | null | undefined
 ): CertificateSettings {
   if (!raw) {
-    return { ...DEFAULT_CERTIFICATE_SETTINGS };
+    return {
+      ...DEFAULT_CERTIFICATE_SETTINGS,
+      sports_contacts: DEFAULT_SPORTS_CONTACTS.map((c) => ({ ...c })),
+    };
   }
 
   return {
@@ -62,6 +101,7 @@ export function normalizeCertificateSettings(
       typeof raw.text_shadow === "boolean"
         ? raw.text_shadow
         : DEFAULT_CERTIFICATE_SETTINGS.text_shadow,
+    sports_contacts: normalizeSportsContacts(raw.sports_contacts),
     updated_at: typeof raw.updated_at === "string" ? raw.updated_at : undefined,
   };
 }

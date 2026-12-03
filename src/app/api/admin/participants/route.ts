@@ -1,39 +1,29 @@
 import { NextResponse } from "next/server";
-import { getDemoStore } from "@/lib/demo-store";
+import { cleanFullName, normalizeMatricNumber } from "@/lib/name-match";
 import { requireAdmin } from "@/lib/supabase/auth";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { Participant } from "@/lib/types";
 
 interface IncomingParticipant {
   full_name?: string;
-  email?: string | null;
-  bib_number?: string | null;
+  matric_number?: string;
 }
 
-function normalizeParticipant(input: IncomingParticipant) {
-  const full_name = typeof input.full_name === "string" ? input.full_name.trim() : "";
-  const emailRaw = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
-  const bibRaw = typeof input.bib_number === "string" ? input.bib_number.trim().toUpperCase() : "";
+function normalizeIncoming(input: IncomingParticipant) {
+  const full_name =
+    typeof input.full_name === "string" ? cleanFullName(input.full_name) : "";
+  const matric_number =
+    typeof input.matric_number === "string"
+      ? normalizeMatricNumber(input.matric_number)
+      : "";
 
-  return {
-    full_name,
-    email: emailRaw || null,
-    bib_number: bibRaw || null,
-  };
+  return { full_name, matric_number };
 }
 
 export async function GET() {
   const auth = await requireAdmin();
   if (!auth.authorized) {
     return NextResponse.json({ error: auth.error }, { status: 401 });
-  }
-
-  if (auth.mode === "demo") {
-    const participants = getDemoStore().participants;
-    return NextResponse.json({
-      participants,
-      mode: "demo",
-    });
   }
 
   const supabase = await createServerSupabaseClient();
@@ -58,7 +48,6 @@ export async function GET() {
 
   return NextResponse.json({
     participants: (data ?? []) as Participant[],
-    mode: "supabase",
   });
 }
 
@@ -78,22 +67,18 @@ export async function POST(request: Request) {
   const isBulk = Array.isArray(body.participants);
   const rawList: IncomingParticipant[] = isBulk ? body.participants! : [body];
 
-  const validRows: Array<{
-    full_name: string;
-    email: string | null;
-    bib_number: string | null;
-  }> = [];
+  const validRows: Array<{ full_name: string; matric_number: string }> = [];
   const errors: string[] = [];
 
   rawList.forEach((item, index) => {
-    const normalized = normalizeParticipant(item);
+    const normalized = normalizeIncoming(item);
     if (!normalized.full_name) {
       errors.push(`Row ${index + 1}: Missing full name.`);
       return;
     }
-    if (!normalized.email && !normalized.bib_number) {
+    if (!normalized.matric_number) {
       errors.push(
-        `Row ${index + 1} (${normalized.full_name}): Provide at least a Bib Number or Email.`
+        `Row ${index + 1} (${normalized.full_name}): Missing matriculation number.`
       );
       return;
     }
@@ -110,60 +95,12 @@ export async function POST(request: Request) {
     );
   }
 
-  // Deduplicate within the incoming batch
-  const seenEmails = new Set<string>();
-  const seenBibs = new Set<string>();
+  const seenMatrics = new Set<string>();
   const dedupedRows = validRows.filter((row) => {
-    if (row.email && seenEmails.has(row.email)) return false;
-    if (row.bib_number && seenBibs.has(row.bib_number)) return false;
-    if (row.email) seenEmails.add(row.email);
-    if (row.bib_number) seenBibs.add(row.bib_number);
+    if (seenMatrics.has(row.matric_number)) return false;
+    seenMatrics.add(row.matric_number);
     return true;
   });
-
-  if (auth.mode === "demo") {
-    const store = getDemoStore();
-    let inserted = 0;
-    let skipped = 0;
-
-    for (const row of dedupedRows) {
-      const duplicate = store.participants.find(
-        (existing) =>
-          (row.email && existing.email?.toLowerCase() === row.email) ||
-          (row.bib_number &&
-            existing.bib_number?.toUpperCase() === row.bib_number)
-      );
-      if (duplicate) {
-        skipped += 1;
-        continue;
-      }
-
-      store.participants.unshift({
-        id: `demo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        full_name: row.full_name,
-        email: row.email,
-        bib_number: row.bib_number,
-        download_count: 0,
-        last_downloaded_at: null,
-        created_at: new Date().toISOString(),
-      });
-      inserted += 1;
-    }
-
-    if (!isBulk && inserted === 0 && skipped > 0) {
-      return NextResponse.json(
-        { error: "A participant with that Bib Number or Email already exists." },
-        { status: 409 }
-      );
-    }
-
-    return NextResponse.json({
-      inserted,
-      skipped: skipped + (validRows.length - dedupedRows.length),
-      errors,
-      mode: "demo",
-    });
-  }
 
   const supabase = await createServerSupabaseClient();
   if (!supabase) {
@@ -173,7 +110,6 @@ export async function POST(request: Request) {
     );
   }
 
-  // Single insert returns a clear duplicate error immediately
   if (!isBulk) {
     const { data, error } = await supabase
       .from("participants")
@@ -186,7 +122,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error: isUniqueViolation
-            ? "A participant with that Bib Number or Email already exists."
+            ? "A participant with that Matriculation Number already exists."
             : error.message,
         },
         { status: isUniqueViolation ? 409 : 500 }
@@ -201,10 +137,9 @@ export async function POST(request: Request) {
     });
   }
 
-  // Bulk insert: check existing bibs/emails to avoid failing the whole batch on duplicates
   const { data: existingRows, error: fetchError } = await supabase
     .from("participants")
-    .select("email, bib_number");
+    .select("matric_number");
 
   if (fetchError) {
     return NextResponse.json(
@@ -213,22 +148,13 @@ export async function POST(request: Request) {
     );
   }
 
-  const existingEmailSet = new Set(
-    (existingRows ?? [])
-      .map((r) => r.email?.trim().toLowerCase())
-      .filter(Boolean)
-  );
-  const existingBibSet = new Set(
-    (existingRows ?? [])
-      .map((r) => r.bib_number?.trim().toUpperCase())
-      .filter(Boolean)
+  const existingMatricSet = new Set(
+    (existingRows ?? []).map((r) => normalizeMatricNumber(r.matric_number || ""))
   );
 
-  const toInsert = dedupedRows.filter((row) => {
-    if (row.email && existingEmailSet.has(row.email)) return false;
-    if (row.bib_number && existingBibSet.has(row.bib_number)) return false;
-    return true;
-  });
+  const toInsert = dedupedRows.filter(
+    (row) => !existingMatricSet.has(row.matric_number)
+  );
 
   const skipped = validRows.length - toInsert.length;
 
@@ -241,7 +167,6 @@ export async function POST(request: Request) {
     });
   }
 
-  // Insert in chunks of 250 for reliability with large marathon rosters
   let inserted = 0;
   for (let i = 0; i < toInsert.length; i += 250) {
     const chunk = toInsert.slice(i, i + 250);
@@ -267,6 +192,5 @@ export async function POST(request: Request) {
     inserted,
     skipped,
     errors,
-    mode: "supabase",
   });
 }

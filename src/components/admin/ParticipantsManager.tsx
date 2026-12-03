@@ -3,13 +3,14 @@
 import React, { useMemo, useRef, useState } from "react";
 import Papa from "papaparse";
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Download,
   Edit3,
   Eye,
-  FileSpreadsheet,
   FileDown,
+  FileSpreadsheet,
   ImageDown,
   Loader2,
   Plus,
@@ -22,6 +23,15 @@ import {
   downloadCertificateAsPdf,
   downloadCertificateAsPng,
 } from "@/lib/certificate-renderer";
+import {
+  formatClaimTimestamp,
+  formatRelativeTime,
+} from "@/lib/date-utils";
+import {
+  cleanFullName,
+  getParticipantReviewFlags,
+  normalizeMatricNumber,
+} from "@/lib/name-match";
 import { CertificateSettings, Participant } from "@/lib/types";
 import { CertificatePreviewCanvas } from "../CertificatePreviewCanvas";
 
@@ -33,22 +43,17 @@ interface ParticipantsManagerProps {
 
 interface ParsedCsvRow {
   full_name: string;
-  email: string;
-  bib_number: string;
+  matric_number: string;
 }
 
 function pickField(
   row: Record<string, unknown>,
-  candidates: string[]
+  matchers: Array<(normalizedHeader: string) => boolean>
 ): string {
   const entries = Object.entries(row);
-  for (const candidate of candidates) {
-    const found = entries.find(
-      ([key]) =>
-        key
-          .trim()
-          .toLowerCase()
-          .replace(/[\s_-]+/g, "") === candidate
+  for (const matcher of matchers) {
+    const found = entries.find(([key]) =>
+      matcher(key.trim().toLowerCase().replace(/[^a-z0-9]+/g, ""))
     );
     if (found && found[1] !== undefined && found[1] !== null) {
       return String(found[1]).trim();
@@ -64,13 +69,12 @@ export function ParticipantsManager({
 }: ParticipantsManagerProps) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<
-    "all" | "downloaded" | "pending"
+    "all" | "review" | "downloaded" | "pending"
   >("all");
 
   // Add single participant state
   const [fullName, setFullName] = useState("");
-  const [bibNumber, setBibNumber] = useState("");
-  const [email, setEmail] = useState("");
+  const [matricNumber, setMatricNumber] = useState("");
   const [adding, setAdding] = useState(false);
 
   // CSV bulk upload state
@@ -79,11 +83,11 @@ export function ParticipantsManager({
   const [csvFileName, setCsvFileName] = useState<string | null>(null);
   const [importingCsv, setImportingCsv] = useState(false);
 
-  // Inline edit state
-  const [editingId, setEditingId] = useState<string | null>(null);
+  // Edit modal state (clean & spacious for fixing names or matric numbers)
+  const [editingParticipant, setEditingParticipant] =
+    useState<Participant | null>(null);
   const [editName, setEditName] = useState("");
-  const [editBib, setEditBib] = useState("");
-  const [editEmail, setEditEmail] = useState("");
+  const [editMatric, setEditMatric] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
   // Delete & Preview modal state
@@ -100,16 +104,28 @@ export function ParticipantsManager({
     message: string;
   } | null>(null);
 
+  const reviewCount = useMemo(
+    () =>
+      participants.filter((p) => getParticipantReviewFlags(p).length > 0)
+        .length,
+    [participants]
+  );
+
   const filteredParticipants = useMemo(() => {
     const q = search.trim().toLowerCase();
     return participants.filter((p) => {
       if (statusFilter === "downloaded" && p.download_count <= 0) return false;
       if (statusFilter === "pending" && p.download_count > 0) return false;
+      if (
+        statusFilter === "review" &&
+        getParticipantReviewFlags(p).length === 0
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         p.full_name.toLowerCase().includes(q) ||
-        (p.email && p.email.toLowerCase().includes(q)) ||
-        (p.bib_number && p.bib_number.toLowerCase().includes(q))
+        p.matric_number.toLowerCase().includes(q)
       );
     });
   }, [participants, search, statusFilter]);
@@ -125,8 +141,7 @@ export function ParticipantsManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           full_name: fullName,
-          bib_number: bibNumber || null,
-          email: email || null,
+          matric_number: matricNumber,
         }),
       });
       const data = await response.json();
@@ -140,8 +155,7 @@ export function ParticipantsManager({
       }
 
       setFullName("");
-      setBibNumber("");
-      setEmail("");
+      setMatricNumber("");
       setFeedback({
         type: "success",
         message: "Participant added successfully.",
@@ -167,35 +181,28 @@ export function ParticipantsManager({
       header: true,
       skipEmptyLines: true,
       complete: (results) => {
+        const seen = new Set<string>();
         const parsed: ParsedCsvRow[] = [];
+
         for (const row of results.data) {
-          const name = pickField(row, [
-            "fullname",
-            "name",
-            "participantname",
-            "runnername",
-            "studentname",
+          const rawName = pickField(row, [
+            (h) => h === "fullname",
+            (h) => h.startsWith("fullname"),
+            (h) => h === "name" || h === "participantname" || h === "studentname",
           ]);
-          const rowEmail = pickField(row, [
-            "email",
-            "emailaddress",
-            "mail",
-            "studentemail",
-          ]);
-          const rowBib = pickField(row, [
-            "bibnumber",
-            "bib",
-            "bibno",
-            "racenumber",
-            "number",
-            "tagnumber",
+          const rawMatric = pickField(row, [
+            (h) => h === "matricnumber",
+            (h) => h.includes("matric"),
           ]);
 
-          if (name && (rowEmail || rowBib)) {
+          const cleanedName = cleanFullName(rawName);
+          const cleanedMatric = normalizeMatricNumber(rawMatric);
+
+          if (cleanedName && cleanedMatric && !seen.has(cleanedMatric)) {
+            seen.add(cleanedMatric);
             parsed.push({
-              full_name: name,
-              email: rowEmail,
-              bib_number: rowBib,
+              full_name: cleanedName,
+              matric_number: cleanedMatric,
             });
           }
         }
@@ -205,7 +212,7 @@ export function ParticipantsManager({
           setFeedback({
             type: "error",
             message:
-              "No valid rows found in CSV. Ensure columns include 'full_name' plus 'email' and/or 'bib_number'.",
+              "No valid rows found in CSV. Ensure columns include Full Name and Matriculation Number.",
           });
           return;
         }
@@ -249,7 +256,7 @@ export function ParticipantsManager({
         type: "success",
         message: `Import complete: ${data.inserted} added${
           data.skipped > 0 ? `, ${data.skipped} duplicate(s) skipped` : ""
-        }.`,
+        }. Extra columns were automatically stripped.`,
       });
       await onRefresh();
     } catch {
@@ -262,28 +269,31 @@ export function ParticipantsManager({
     }
   };
 
-  const startEditing = (p: Participant) => {
-    setEditingId(p.id);
+  const openEditModal = (p: Participant) => {
+    setEditingParticipant(p);
     setEditName(p.full_name);
-    setEditBib(p.bib_number ?? "");
-    setEditEmail(p.email ?? "");
+    setEditMatric(p.matric_number);
     setFeedback(null);
   };
 
-  const handleSaveEdit = async (id: string) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingParticipant) return;
     setSavingEdit(true);
     setFeedback(null);
 
     try {
-      const response = await fetch(`/api/admin/participants/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          full_name: editName,
-          bib_number: editBib || null,
-          email: editEmail || null,
-        }),
-      });
+      const response = await fetch(
+        `/api/admin/participants/${editingParticipant.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            full_name: editName,
+            matric_number: editMatric,
+          }),
+        }
+      );
       const data = await response.json();
 
       if (!response.ok) {
@@ -294,10 +304,10 @@ export function ParticipantsManager({
         return;
       }
 
-      setEditingId(null);
+      setEditingParticipant(null);
       setFeedback({
         type: "success",
-        message: "Participant updated.",
+        message: `Updated ${data.participant.full_name} (${data.participant.matric_number}).`,
       });
       await onRefresh();
     } catch {
@@ -386,16 +396,16 @@ export function ParticipantsManager({
                 Bulk CSV Upload
               </h2>
               <p className="mt-1 text-xs text-slate-500">
-                Upload a CSV with{" "}
+                Imports ONLY{" "}
                 <code className="rounded bg-slate-100 px-1 py-0.5">
                   full_name
-                </code>
-                ,{" "}
+                </code>{" "}
+                and{" "}
                 <code className="rounded bg-slate-100 px-1 py-0.5">
-                  bib_number
+                  matric_number
                 </code>
-                , and/or{" "}
-                <code className="rounded bg-slate-100 px-1 py-0.5">email</code>.
+                . Any extra columns (Phone, Level, Hall, etc.) are automatically
+                ignored.
               </p>
             </div>
             <a
@@ -426,7 +436,7 @@ export function ParticipantsManager({
                 {csvFileName ? csvFileName : "Click to select participants CSV"}
               </p>
               <p className="mt-0.5 text-xs text-slate-500">
-                Export directly from Google Sheets or Excel as .csv
+                Works with cleaned CSVs or direct Google Forms exports
               </p>
             </label>
           </div>
@@ -434,7 +444,7 @@ export function ParticipantsManager({
           {csvRows.length > 0 && (
             <div className="mt-4 space-y-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
               <div className="flex items-center justify-between text-xs font-semibold text-[#0e257e]">
-                <span>Ready to import {csvRows.length} participant(s)</span>
+                <span>Ready to import {csvRows.length} unique runner(s)</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -450,14 +460,14 @@ export function ParticipantsManager({
               <div className="max-h-32 overflow-y-auto rounded-lg bg-white p-2 text-xs text-slate-700 ring-1 ring-slate-200">
                 {csvRows.slice(0, 5).map((r, i) => (
                   <div
-                    key={`${r.full_name}-${i}`}
+                    key={`${r.matric_number}-${i}`}
                     className="flex items-center justify-between border-b border-slate-100 py-1 last:border-0"
                   >
                     <span className="font-medium text-slate-900">
                       {r.full_name}
                     </span>
-                    <span className="text-slate-500">
-                      {[r.bib_number, r.email].filter(Boolean).join(" • ")}
+                    <span className="font-mono text-slate-500">
+                      {r.matric_number}
                     </span>
                   </div>
                 ))}
@@ -491,7 +501,8 @@ export function ParticipantsManager({
             Add Individual Participant
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Quickly register a late entry or walk-in runner on race day.
+            Register a late entry or walk-in participant by Full Name and
+            Matriculation Number.
           </p>
 
           <form onSubmit={handleAddSingle} className="mt-4 space-y-3.5">
@@ -504,37 +515,23 @@ export function ParticipantsManager({
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="e.g., Oluwatobi Adewale"
+                placeholder="e.g., John and Jane Doe"
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0e257e] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0e257e]/15"
               />
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Bib Number
-                </label>
-                <input
-                  type="text"
-                  value={bibNumber}
-                  onChange={(e) => setBibNumber(e.target.value)}
-                  placeholder="e.g., BUSA-105"
-                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0e257e] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0e257e]/15"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Email Address
-                </label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="runner@babcock.edu.ng"
-                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0e257e] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0e257e]/15"
-                />
-              </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Matriculation Number *
+              </label>
+              <input
+                type="text"
+                required
+                value={matricNumber}
+                onChange={(e) => setMatricNumber(e.target.value)}
+                placeholder="e.g., 25/0000"
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 font-mono text-sm text-slate-900 placeholder:font-sans focus:border-[#0e257e] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0e257e]/15"
+              />
             </div>
 
             <button
@@ -562,15 +559,16 @@ export function ParticipantsManager({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name, bib number, or email..."
+              placeholder="Search by full name or matric number..."
               className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-[#0e257e] focus:bg-white focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center gap-1.5 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
             {(
               [
-                { id: "all", label: "All" },
+                { id: "all", label: `All (${participants.length})` },
+                { id: "review", label: `Needs Review (${reviewCount})` },
                 { id: "downloaded", label: "Downloaded" },
                 { id: "pending", label: "Not Yet" },
               ] as const
@@ -582,7 +580,9 @@ export function ParticipantsManager({
                 className={`cursor-pointer rounded-lg px-3 py-1.5 transition ${
                   statusFilter === tab.id
                     ? "bg-white text-[#0e257e] shadow-sm"
-                    : "text-slate-600 hover:text-slate-900"
+                    : tab.id === "review" && reviewCount > 0
+                      ? "text-amber-700 hover:text-amber-900"
+                      : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 {tab.label}
@@ -596,9 +596,9 @@ export function ParticipantsManager({
             <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold tracking-wide text-slate-500 uppercase">
               <tr>
                 <th className="px-5 py-3.5">Full Name</th>
-                <th className="px-5 py-3.5">Bib Number</th>
-                <th className="px-5 py-3.5">Email</th>
-                <th className="px-5 py-3.5">Downloads</th>
+                <th className="px-5 py-3.5">Matric Number</th>
+                <th className="px-5 py-3.5">Data Check</th>
+                <th className="px-5 py-3.5">Claim Status &amp; Time</th>
                 <th className="px-5 py-3.5 text-right">Actions</th>
               </tr>
             </thead>
@@ -614,118 +614,94 @@ export function ParticipantsManager({
                 </tr>
               ) : (
                 filteredParticipants.map((p) => {
-                  const isEditing = editingId === p.id;
+                  const reviewFlags = getParticipantReviewFlags(p);
                   return (
                     <tr key={p.id} className="hover:bg-slate-50/70">
                       <td className="px-5 py-3.5 font-medium text-slate-900">
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editName}
-                            onChange={(e) => setEditName(e.target.value)}
-                            className="w-full rounded-lg border border-[#0e257e] px-2.5 py-1.5 text-sm focus:outline-none"
-                          />
-                        ) : (
-                          p.full_name
-                        )}
+                        {p.full_name}
                       </td>
                       <td className="px-5 py-3.5 font-mono text-xs text-slate-700">
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editBib}
-                            onChange={(e) => setEditBib(e.target.value)}
-                            className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs focus:border-[#0e257e] focus:outline-none"
-                          />
-                        ) : p.bib_number ? (
-                          <span className="rounded-md bg-blue-50 px-2 py-1 font-semibold text-[#0e257e]">
-                            {p.bib_number}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
+                        <span className="rounded-md bg-blue-50 px-2.5 py-1 font-semibold text-[#0e257e]">
+                          {p.matric_number}
+                        </span>
                       </td>
-                      <td className="px-5 py-3.5 text-xs text-slate-600">
-                        {isEditing ? (
-                          <input
-                            type="email"
-                            value={editEmail}
-                            onChange={(e) => setEditEmail(e.target.value)}
-                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-[#0e257e] focus:outline-none"
-                          />
+                      <td className="px-5 py-3.5">
+                        {reviewFlags.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {reviewFlags.map((flag) => (
+                              <span
+                                key={flag}
+                                className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200"
+                              >
+                                <AlertTriangle className="h-3 w-3" />
+                                {flag}
+                              </span>
+                            ))}
+                          </div>
                         ) : (
-                          p.email || <span className="text-slate-400">—</span>
+                          <span className="text-xs font-medium text-emerald-700">
+                            Verified format
+                          </span>
                         )}
                       </td>
                       <td className="px-5 py-3.5">
                         {p.download_count > 0 ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
-                            <CheckCircle2 className="h-3 w-3" />
-                            {p.download_count}x
-                          </span>
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Claimed ({p.download_count}x)
+                            </span>
+                            {p.last_downloaded_at && (
+                              <p
+                                title={formatClaimTimestamp(p.last_downloaded_at)}
+                                className="text-[11px] text-slate-500"
+                              >
+                                {formatClaimTimestamp(p.last_downloaded_at)}{" "}
+                                <span className="text-slate-400">
+                                  ({formatRelativeTime(p.last_downloaded_at)})
+                                </span>
+                              </p>
+                            )}
+                          </div>
                         ) : (
                           <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-500">
-                            Pending
+                            Not Claimed
                           </span>
                         )}
                       </td>
                       <td className="px-5 py-3.5 text-right">
-                        {isEditing ? (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleSaveEdit(p.id)}
-                              disabled={savingEdit}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#0e257e] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#15339e]"
-                            >
-                              {savingEdit ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <Check className="h-3.5 w-3.5" />
-                              )}
-                              Save
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingId(null)}
-                              className="cursor-pointer rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              title="Preview Certificate"
-                              onClick={() => setPreviewParticipant(p)}
-                              className="cursor-pointer rounded-lg p-2 text-slate-500 transition hover:bg-blue-50 hover:text-[#0e257e]"
-                            >
-                              <Eye className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              title="Edit Participant"
-                              onClick={() => startEditing(p)}
-                              className="cursor-pointer rounded-lg p-2 text-slate-500 transition hover:bg-amber-50 hover:text-amber-700"
-                            >
-                              <Edit3 className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              title="Delete Participant"
-                              disabled={deletingId === p.id}
-                              onClick={() => handleDelete(p.id, p.full_name)}
-                              className="cursor-pointer rounded-lg p-2 text-slate-500 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
-                            >
-                              {deletingId === p.id ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <Trash2 className="h-4 w-4" />
-                              )}
-                            </button>
-                          </div>
-                        )}
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            title="Preview Certificate"
+                            onClick={() => setPreviewParticipant(p)}
+                            className="cursor-pointer rounded-lg p-2 text-slate-500 transition hover:bg-blue-50 hover:text-[#0e257e]"
+                          >
+                            <Eye className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Edit Participant Details"
+                            onClick={() => openEditModal(p)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-amber-700 transition hover:bg-amber-50"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete Participant"
+                            disabled={deletingId === p.id}
+                            onClick={() => handleDelete(p.id, p.full_name)}
+                            className="cursor-pointer rounded-lg p-2 text-slate-500 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                          >
+                            {deletingId === p.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-4 w-4" />
+                            )}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -735,6 +711,89 @@ export function ParticipantsManager({
           </table>
         </div>
       </div>
+
+      {/* Edit Participant Modal */}
+      {editingParticipant && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-4 backdrop-blur-sm"
+          onClick={() => setEditingParticipant(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  Edit Participant Details
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Changes apply immediately to their certificate and lookup.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingParticipant(null)}
+                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEdit} className="mt-5 space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Full Name (as printed on certificate) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#0e257e] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0e257e]/15"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  Matriculation Number *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editMatric}
+                  onChange={(e) => setEditMatric(e.target.value)}
+                  placeholder="e.g., 25/0000"
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 font-mono text-sm text-slate-900 focus:border-[#0e257e] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0e257e]/15"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingParticipant(null)}
+                  className="cursor-pointer rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#0e257e] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#15339e] disabled:opacity-60"
+                >
+                  {savingEdit ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5 text-[#e5c267]" />
+                  )}
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Quick Certificate Preview Modal */}
       {previewParticipant && (
@@ -751,10 +810,8 @@ export function ParticipantsManager({
                 <h3 className="text-lg font-bold text-slate-900">
                   Certificate Preview — {previewParticipant.full_name}
                 </h3>
-                <p className="text-xs text-slate-500">
-                  {[previewParticipant.bib_number, previewParticipant.email]
-                    .filter(Boolean)
-                    .join(" • ")}
+                <p className="font-mono text-xs text-slate-500">
+                  Matric: {previewParticipant.matric_number}
                 </p>
               </div>
               <button

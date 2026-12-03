@@ -2,14 +2,13 @@ import { isSupabaseConfigured } from "./config";
 import { createServerSupabaseClient } from "./server";
 
 export async function requireAdmin(): Promise<
-  | { authorized: true; mode: "supabase" | "demo"; userEmail: string | null }
+  | { authorized: true; userEmail: string | null }
   | { authorized: false; error: string }
 > {
   if (!isSupabaseConfigured()) {
     return {
-      authorized: true,
-      mode: "demo",
-      userEmail: "local-preview@busa.local",
+      authorized: false,
+      error: "Supabase is not configured. Add your Supabase keys to .env.local.",
     };
   }
 
@@ -24,12 +23,14 @@ export async function requireAdmin(): Promise<
   } = await supabase.auth.getUser();
 
   if (error || !user) {
-    return { authorized: false, error: "Unauthorized. Please sign in as admin." };
+    return {
+      authorized: false,
+      error: "Unauthorized. Please sign in with your admin account.",
+    };
   }
 
   return {
     authorized: true,
-    mode: "supabase",
     userEmail: user.email ?? null,
   };
 }
