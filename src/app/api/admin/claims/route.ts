@@ -29,7 +29,7 @@ export async function GET() {
       claims: [],
       claimsTableReady: false,
       migrationHint:
-        "Run supabase/enable-realtime.sql in Supabase SQL Editor to enable full claim audit history & Realtime.",
+        "Run supabase/schema.sql in Supabase SQL Editor to enable full claim audit history & Realtime.",
     });
   }
 

@@ -149,7 +149,7 @@ export function LiveClaimsFeed({
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" />
           <div>
             <p className="font-semibold">
-              Run <code className="rounded bg-blue-100 px-1.5 py-0.5">supabase/enable-realtime.sql</code> in Supabase SQL Editor
+              Run <code className="rounded bg-blue-100 px-1.5 py-0.5">supabase/schema.sql</code> in Supabase SQL Editor
             </p>
             <p className="mt-0.5 text-blue-800">
               That enables per-download PDF/PNG audit logs and Supabase Realtime

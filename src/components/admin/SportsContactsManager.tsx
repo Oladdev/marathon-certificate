@@ -205,7 +205,7 @@ export function SportsContactsManager({
             <p className="font-bold">
               Run{" "}
               <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono">
-                supabase/create-directors-table.sql
+                supabase/schema.sql
               </code>{" "}
               in Supabase SQL Editor
             </p>

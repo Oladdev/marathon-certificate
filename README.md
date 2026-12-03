@@ -1,49 +1,56 @@
-# 2026 BUSA Marathon — Certificate Portal
+# 2026 BUSA Marathon — Official Certificate Portal
 
-Official self-service certificate download portal and admin dashboard for the **2026 Babcock University Students Association (BUSA) Marathon**, built with **Next.js (App Router)**, **Tailwind CSS**, and **Supabase**.
+Self-service certificate verification, download portal, and realtime admin dashboard for the **2026 Babcock University Students Association (BUSA) Marathon**, built with **Next.js (App Router)**, **Tailwind CSS**, and **Supabase**.
 
 ## Features
 
-- **Public Participant Portal (`/`)**:
+- **Public Participant Portal (`/`)**
   - Runners verify with their **Full Name** and **Matriculation Number** (supports Surname First or First Name First).
-  - Verified server-side via `/api/lookup` (never exposes the participant roster publicly).
-  - Live personalized certificate preview with auto-fitting for long names.
-  - One-click **Print-Ready PDF** and **High-Res PNG** downloads.
-- **Admin Dashboard (`/admin`)**:
-  - Protected by **Supabase Auth** (email + password).
-  - **Cleaned 2-Column Data Model**: stores ONLY `full_name` and `matric_number` (all unnecessary fields like phone numbers, department, level, and hall of residence are stripped).
-  - **Bulk CSV Import** (`full_name`, `matric_number`) — also automatically strips extra columns if a raw Google Forms CSV is uploaded.
-  - **Full Participant Editing & Data Review**: click **Edit** on any runner to fix their Full Name or Matric Number live, with a **Needs Review** filter highlighting single-word names or unusual matric numbers.
-  - **Live Template & Text Position Editor**: upload new PNG/JPG/WebP certificate templates to Supabase Storage, click/drag the participant name directly on the canvas, choose from 7 Google Fonts, adjust color/size/spacing/casing, and test PDF/PNG output before saving.
+  - Server-side verification via `/api/lookup` with rate limiting (`30 req/min`) and strict Row Level Security — the full participant roster is never exposed publicly.
+  - High-resolution HTML5 Canvas certificate preview with automatic width scaling for long names.
+  - One-click **Print-Ready PDF** and **High-Res PNG** (Blob-based for mobile Safari & WhatsApp WebView reliability).
+  - Live **Directorate of Sports** support contacts card synced in real time from Supabase.
+- **Authenticated Admin Dashboard (`/admin`)**
+  - Protected with **Supabase Auth** (email + password).
+  - **Participants Management**: Bulk CSV upload (`full_name`, `matric_number` — automatically strips extra columns), add/edit/delete participants live, **Needs Review** anomaly filter, and instant certificate preview.
+  - **Realtime Claim Tracking**: Live WebSocket stream (`Supabase Realtime`) tracking every download with runner name, matric number, format (`PDF`/`PNG`), exact timestamp, and CSV Claims Report export.
+  - **Live Template & Text Editor**: Upload PNG/JPG/WebP templates to Supabase Storage, click/drag the participant name directly on the canvas, customize font/size/color/spacing, and push updates live to the public portal.
+  - **Directorate of Sports Directory**: Dedicated `sports_directors` table with full Add/Edit/Reorder/Delete synced in real time to the public homepage.
 
 ---
 
-## Quick Start (Local Preview Mode)
+## Setup & Local Development
 
+### 1. Install Dependencies
 ```bash
 npm install
-npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
-Without Supabase credentials in `.env.local`, the app runs in **Local Preview Mode** pre-loaded with all **75 cleaned 2026 BUSA Marathon registrants**.
+### 2. Configure Supabase
+1. Create a project at [supabase.com](https://supabase.com).
+2. Open **SQL Editor → New Query**, paste and run [`supabase/schema.sql`](./supabase/schema.sql).
+   - Creates `participants`, `certificate_claims`, `sports_directors`, `certificate_settings`, RLS policies, the public `certificates` storage bucket, and enables Supabase Realtime.
+3. Go to **Authentication → Users → Add user** to create your admin login (check **Auto Confirm User**).
+4. Under **Authentication → Sign In / Providers**, disable **Allow new users to sign up** so only manually created admins can access `/admin`.
+5. Copy `.env.local.example` to `.env.local` and fill in your credentials from **Project Settings → API Keys**:
+   ```env
+   NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
+   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your-publishable-or-anon-key
+   SUPABASE_SERVICE_ROLE_KEY=your-secret-or-service-role-key
+   ```
+
+### 3. Run Locally
+```bash
+npm run dev
+```
+- Public Portal: [http://localhost:3000](http://localhost:3000)
+- Admin Dashboard: [http://localhost:3000/admin](http://localhost:3000/admin) (upload your participant CSV under **Participants → Bulk CSV Upload**; see [`public/sample-participants.csv`](./public/sample-participants.csv) for format).
 
 ---
 
-## Connect Supabase & Load All 75 Participants
+## Deploy to Vercel
 
-1. **Create a Supabase Project** at [supabase.com](https://supabase.com).
-2. **Run the Database Schema**:
-   - Open **SQL Editor → New Query** in Supabase.
-   - Paste and run [`supabase/schema.sql`](./supabase/schema.sql).
-   - *(If you already ran an earlier version with `email`/`bib_number`, run [`supabase/migrate-to-matric.sql`](./supabase/migrate-to-matric.sql) instead.)*
-3. **Load the 75 Cleaned Participants**:
-   - **Option A (1-click SQL):** Paste and run [`supabase/seed-participants.sql`](./supabase/seed-participants.sql) in Supabase SQL Editor.
-   - **Option B (Admin UI):** Sign in at `/admin` and upload [`data/busa-2026-participants.csv`](./data/busa-2026-participants.csv) via Bulk CSV Upload.
-4. **Create Your Admin Login**:
-   - Go to **Authentication → Users → Add user → Create new user** (check **Auto Confirm User**).
-5. **Add Environment Variables** in `.env.local` (from **Project Settings → API**):
-   - `NEXT_PUBLIC_SUPABASE_URL`
-   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-   - `SUPABASE_SERVICE_ROLE_KEY`
-6. Restart `npm run dev` — you're live!
+1. Push the repository to GitHub.
+2. Import it at [vercel.com/new](https://vercel.com/new).
+3. Add the 3 environment variables (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY`).
+4. Deploy!

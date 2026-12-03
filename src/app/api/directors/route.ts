@@ -23,7 +23,7 @@ export async function GET() {
       directors: DEFAULT_SPORTS_DIRECTORS,
       tableReady: false,
       migrationHint:
-        "Run supabase/create-directors-table.sql in Supabase SQL Editor to create the sports_directors table.",
+        "Run supabase/schema.sql in Supabase SQL Editor to create the sports_directors table.",
     });
   }
 
