@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-busa-navy: #0e257e;
+  --color-busa-royal: #15339e;
+  --color-busa-deep: #091854;
+  --color-busa-gold: #e5c267;
+  --color-busa-gold-light: #f4df9e;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Playfair Display", Georgia, serif;
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  background-color: #f8fafc;
+  color: #0f172a;
+  font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Subtle diamond texture inspired by the 2026 BUSA Marathon certificate */
+.busa-hero-pattern {
+  background-color: #0d2378;
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(229, 194, 103, 0.14), transparent 45%),
+    radial-gradient(circle at 85% 15%, rgba(56, 107, 255, 0.25), transparent 45%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.035) 25%, transparent 25%),
+    linear-gradient(225deg, rgba(255, 255, 255, 0.035) 25%, transparent 25%),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.035) 25%, transparent 25%),
+    linear-gradient(315deg, rgba(255, 255, 255, 0.035) 25%, transparent 25%);
+  background-position: 0 0, 0 0, 28px 0, 28px 0, 0 0, 0 0;
+  background-size: 100% 100%, 100% 100%, 56px 56px, 56px 56px, 56px 56px, 56px 56px;
+}
